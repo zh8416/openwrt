@@ -1,5 +1,11 @@
 DTS_DIR := $(DTS_DIR)/qcom
 
+# Xiaomi BE7000 FIT config name (single switch point)
+#   A = config@al02-c6  : legacy-fork real-device verified layout (short-term default)
+#   B = config@be7000   : upstream PR #20604 naming (long-term target, not yet device-verified)
+# Switch to B with:  make BE7000_DTS_CONFIG=config@be7000 ...
+BE7000_DTS_CONFIG ?= config@al02-c6
+
 define Device/8devices_kiwi-dvk
 	$(call Device/FitImage)
 	$(call Device/EmmcImage)
@@ -62,3 +68,20 @@ define Device/qcom_rdp433
 	IMAGE/sysupgrade.bin := append-kernel | pad-to 64k | append-rootfs | pad-rootfs | check-size | append-metadata
 endef
 TARGET_DEVICES += qcom_rdp433
+
+define Device/xiaomi_be7000
+	$(call Device/FitImage)
+	$(call Device/UbiFit)
+	DEVICE_VENDOR := Xiaomi
+	DEVICE_MODEL := BE7000
+	DEVICE_DTS := ipq9574-be7000
+	DEVICE_DTS_CONFIG := $(BE7000_DTS_CONFIG)
+	BLOCKSIZE := 128k
+	PAGESIZE := 2048
+	SOC := ipq9574
+	KERNEL_SIZE := 6096k
+	IMAGE_SIZE := 32116k
+	DEVICE_PACKAGES := kmod-ath12k ath12k-firmware-qcn9274 ipq-wifi-xiaomi_be7000
+	IMAGE/sysupgrade.bin := append-kernel | pad-to 64k | append-rootfs | pad-rootfs | check-size | append-metadata
+endef
+TARGET_DEVICES += xiaomi_be7000
