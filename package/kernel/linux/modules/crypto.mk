@@ -350,8 +350,14 @@ define KernelPackage/crypto-ghash
 	CONFIG_CRYPTO_GHASH \
 	CONFIG_CRYPTO_GHASH_ARM_CE \
 	CONFIG_CRYPTO_GHASH_ARM64_CE
-  FILES:=$(LINUX_DIR)/crypto/ghash-generic.ko
-  AUTOLOAD:=$(call AutoLoad,09,ghash-generic)
+  # Linux 7.3 replaced generic ghash with arm64 CE implementation
+  ifeq ($(KERNEL_PATCHVER),7.3)
+    FILES:=$(LINUX_DIR)/arch/arm64/crypto/ghash-ce.ko
+    AUTOLOAD:=$(call AutoLoad,09,ghash-ce)
+  else
+    FILES:=$(LINUX_DIR)/crypto/ghash-generic.ko
+    AUTOLOAD:=$(call AutoLoad,09,ghash-generic)
+  endif
   $(call AddDepends/crypto)
 endef
 
@@ -702,8 +708,11 @@ define KernelPackage/crypto-michael-mic
   TITLE:=Michael MIC keyed digest CryptoAPI module
   DEPENDS:=+kmod-crypto-hash
   KCONFIG:=CONFIG_CRYPTO_MICHAEL_MIC
-  FILES:=$(LINUX_DIR)/crypto/michael_mic.ko
-  AUTOLOAD:=$(call AutoLoad,09,michael_mic)
+  # Linux 7.3 removed standalone Michael MIC; folded into mac80211 (builtin)
+  ifneq ($(KERNEL_PATCHVER),7.3)
+    FILES:=$(LINUX_DIR)/crypto/michael_mic.ko
+    AUTOLOAD:=$(call AutoLoad,09,michael_mic)
+  endif
   $(call AddDepends/crypto)
 endef
 
@@ -822,12 +831,22 @@ endef
 $(eval $(call KernelPackage,crypto-sha1))
 
 
+# Linux 7.3 renamed crypto/sha3_generic.ko to crypto/sha3.ko
+ifeq ($(KERNEL_PATCHVER),7.3)
+  crypto_sha3_mod := sha3
+else
+  crypto_sha3_mod := sha3_generic
+endif
+
 define KernelPackage/crypto-sha3
   TITLE:=SHA3 digest CryptoAPI module
   DEPENDS:=+kmod-crypto-hash
   KCONFIG:= CONFIG_CRYPTO_SHA3
-  FILES:=$(LINUX_DIR)/crypto/sha3_generic.ko
-  AUTOLOAD:=$(call AutoLoad,09,sha3_generic)
+  FILES:=$(LINUX_DIR)/crypto/$(crypto_sha3_mod).ko
+  ifeq ($(KERNEL_PATCHVER),7.3)
+    FILES+=$(LINUX_DIR)/lib/crypto/libsha3.ko
+  endif
+  AUTOLOAD:=$(call AutoLoad,09,$(crypto_sha3_mod))
   $(call AddDepends/crypto)
 endef
 

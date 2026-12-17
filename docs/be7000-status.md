@@ -59,3 +59,43 @@ make BE7000_DTS_CONFIG=config@be7000 ...
 3. 真机 tftpboot 验证 FIT config 匹配（只进 RAM，不刷机）；B 通过后把 `BE7000_DTS_CONFIG` 默认切到 `config@be7000`。
 4. 按主线 ath12k 补丁顺序重放 301/305/911，验证 Wi-Fi 与双频切换。
 5. 功能稳定后向主线提交更新版 PR（替代落后的 #20604），并评估 BeamWRT 的 MLO 第三模式与免重启切换。
+
+
+## 7.3.8 内核模块清单适配（2026-12-18）
+
+全量编译在 `package/kernel/linux` 阶段失败，根因是 Linux 7.3 重构了多个内核模块的文件名/路径，而 OpenWrt 主线（6.18）的 `modules/*.mk` 清单仍是旧名。逐一用 `$(KERNEL_PATCHVER),7.3` 条件兼容，主线 6.18 不受影响：
+
+- `crypto.mk / crypto-sha3`：`crypto/sha3_generic.ko` → `crypto/sha3.ko` + `lib/crypto/libsha3.ko`（7.3 把算法实现拆到 libsha3，sha3.ko 依赖它）。
+- `crypto.mk / crypto-ghash`：`crypto/ghash-generic.ko` → `arch/arm64/crypto/ghash-ce.ko`（7.3 用 ARM64 CE 硬件加速版；`CONFIG_CRYPTO_GHASH_ARM64_CE=m`）。
+- `crypto.mk / crypto-michael-mic`：7.3 移除了独立 `michael_mic.ko`（符号并入内核/mac80211），7.3 分支做空包仅满足依赖（ath12k 依赖此包）。
+- `netdevices.mk / libphy`：`drivers/net/phy/mdio-bus.ko` → `mdio_bus.ko`（下划线）。打包脚本用 `grep` 精确匹配 `modules.builtin`，连字符版匹配不到 builtin 里的下划线版而被误判为缺失。
+
+排查方法：`scan_norm.py` 扫描全部被选中 kmod 的 FILES，与内核树实际 .ko 及 `modules.builtin` 比对（builtin 判断需容忍 `-`/`_` 差异），确认仅上述 4 处。
+
+## 构建环境（2026-12-18）
+
+- `linux-firmware-20261124.tar.xz`（649MB）官方 cdn.kernel.org 源仅 ~128KB/s，卡死 2.5 小时。改用清华 TUNA 镜像（`mirrors.tuna.tsinghua.edu.cn/kernel/firmware/`，~44MB/s，14 秒下完），SHA256 校验通过。`dl/` 里已就位，后续无需重下。
+
+## backports / cfg80211 对 7.3 的适配（2026-12-18）
+
+mac80211 阶段暴露两类 OpenWrt backports-7.2 与 7.3 内核的不兼容（backports-7.2 面向 ≤6.16）：
+
+1. `struct net_device.ieee80211_ptr` 字段在 7.3 里受 `IS_ENABLED(CONFIG_CFG80211)` 保护，而 OpenWrt 故意关闭内核 cfg80211 改用 backports，字段被裁掉 → backports 的 `cfg80211_unregister_netdevice()` 访问失败。
+   - 修复：从 6.18 移植 `pending-6.18/731-net-permit-ieee80211_ptr-...patch` 到 `pending-7.3/`，把守卫改为 `CONFIG_CFG80211_HEADERS`（config-7.3 已含 `CONFIG_CFG80211_HEADERS=y`），共 3 处：netdevice.h / batman-adv hard-interface.c / net/wireless/Kconfig。
+2. `mac_pton()` 声明在 7.3 移到 `include/linux/hex.h`，backports 的 `net/wireless/sysfs.c` 没包含 → implicit declaration。
+   - 修复：新增 `package/kernel/mac80211/patches/subsys/701-mac80211-sysfs-hex-h.patch`，加 `#include <linux/hex.h>`。
+
+两处均已验证 `make package/kernel/mac80211/compile V=s -j1` 通过（RC=0），并固化为正式补丁（clean 构建可重现）。
+注意：`pending-7.3/` 之前为空，6.18 的 pending/hack 补丁默认都没迁移；后续如遇其他 7.3 特性缺失，优先从 6.18 对应补丁移植。
+
+## dtc 参数适配（2026-12-18）
+
+镜像安装阶段 DTB 编译失败：`FATAL ERROR: Unrecognized check name "graph_child_address"`。
+Linux 7.3 自带 dtc 1.7.2 已移除 `graph_child_address` check，而全局 `include/image.mk` 仍传 `-Wno-graph_child_address`（已确认其余 6 个 `-Wno-*` 参数在 1.7.2 仍有效）。
+修复：在 `target/linux/qualcommbe/image/Makefile`（target 专属，主线其他 target 不受影响）用 `filter-out` 过滤掉该参数。
+
+## KERNEL_SIZE 调整（2026-12-18）
+
+镜像安装报 `Image file xiaomi_be7000-uImage.itb is too big: 6330732 > 6242304`（7.3 内核 ITB ~6180k，旧上限 6096k）。
+分析：`KERNEL_SIZE` 在 UbiFit 方案里只是构建期 `check-size` 上限；UBI kernel 卷由 `ubinize-image.sh` 按镜像实际大小自动定容（`ubivol kernel` 不带 size），不占死分区。IMAGE_SIZE 32116k 有充足余量。调大不影响刷机分区布局、不挤占 rootfs。
+调整：`KERNEL_SIZE 6096k -> 6400k`（留约 220KB 余量），仅 BE7000 设备。initramfs ITB 已成功产出（19M，默认 config@al02-c6 已确认生效）。
