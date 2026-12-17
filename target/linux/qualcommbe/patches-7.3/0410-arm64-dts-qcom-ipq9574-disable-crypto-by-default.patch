@@ -22,7 +22,7 @@ Signed-off-by: Jackie Han <jackie.han@gmail.com>
 
 --- a/arch/arm64/boot/dts/qcom/ipq9574.dtsi
 +++ b/arch/arm64/boot/dts/qcom/ipq9574.dtsi
-@@ -414,6 +414,7 @@
+@@ -410,6 +410,7 @@
  			qcom,num-ees = <4>;
  			num-channels = <16>;
  			qcom,controlled-remotely;
@@ -30,7 +30,7 @@ Signed-off-by: Jackie Han <jackie.han@gmail.com>
  		};
  
  		crypto: crypto@73a000 {
-@@ -425,6 +426,7 @@
+@@ -421,6 +422,7 @@
  			clock-names = "iface", "bus", "core";
  			dmas = <&cryptobam 2>, <&cryptobam 3>;
  			dma-names = "rx", "tx";
