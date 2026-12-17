@@ -5,8 +5,10 @@
 ## 内核基线（7.3.8）—— 已验证可编译
 
 - `KERNEL_PATCHVER:=7.3`，精确版本 7.3.8，SHA256 锁在 `target/linux/generic/kernel-7.3`；源码 `linux-7.3.8.tar.xz` 在 `dl/`。
-- `make target/linux/prepare` 全量通过；generic 层 backport/hack/pending 全清（7.3.8 原生含 upstream 特性）；qualcommbe 层 69 个补丁应用成功，7 个禁用（`patches-7.3/_disabled/`，均为 BE7000 无关的参考板/PWM）。
-- **`make target/linux/compile -j4` 成功（rc=0）**：vmlinux 80MB + 107 个 .ko，零错误。证明 7.3.8 迁移路线完整可行。
+- `make target/linux/prepare` 全量通过；generic 层 backport/pending 为空；qualcommbe 层补丁应用成功。
+- **OpenWrt 私有内核符号补丁（commit `fd5ea80906`）**：`hack-7.3/911`（broadcast_uevent）、`hack-7.3/912`（uevent_next_seqnum 原型+实现）。这两个是 OpenWrt 私有符号，vanilla 7.3.8 没有，`gpio-button-hotplug` 依赖；不带则报 implicit declaration / modpost undefined。**教训：清 6.18 补丁时不能一刀切，OpenWrt 私有 hack 必须迁移。**
+- **补丁 refresh（commit `366acb472e`）**：22 个从 6.18 迁来的 qualcommbe 补丁行号已刷新到 7.3.8 精确偏移，通过 CI 的 `Validate Refreshed Kernel Patches` 校验；7 个禁用补丁（`_disabled/`，BE7000 无关的 RDP433/PWM）与空目录 gitkeep 被 refresh 清理，可从 git 历史恢复。
+- **`make target/linux/compile -j4` 成功（rc=0）**：vmlinux 80MB + 107 个 .ko；`gpio-button-hotplug` 单独重编 rc=0、.ko 正常产出；两个私有符号已进 Module.symvers。证明 7.3.8 迁移路线完整可行。
 - `CPU_TYPE:=cortex-a73`，软件包架构 `aarch64_cortex-a73`。
 
 ## BE7000 机型层 —— DTS 与设备层均已落地
@@ -43,10 +45,17 @@ make BE7000_DTS_CONFIG=config@be7000 ...
 - 双频/三频切换采用 zh8416/immortalwrt 版（`owrt-ZHrgb-a73`），独立包 `package/custom/luci-app-be7000-radio`，两模式、需重启。
 - `ipq-wifi` 含 `xiaomi_be7000` 板卡定义；caldata 含 BE7000 ART 偏移。
 
+## GitHub Actions 编译工作流（2026-12-17）
+
+- 设备层 commit `82d109e0be` 触发的 Build Kernel（run `50050873926`）失败，两个独立 job：
+  1. Validate Refreshed Kernel Patches — 22 个补丁行号过时 → commit `366acb472e` refresh 修复。
+  2. Build qualcommbe/ipq95xx — `broadcast_uevent` implicit declaration → commit `fd5ea80906` 私有符号补丁修复。
+- 两修复已 push（main: `82d109e0be` → `366acb472e` → `fd5ea80906`），下一次 push/重跑应转绿。CI 与本地服务器是两套独立流程。
+
 ## 下一步
 
-1. 更新 seed config 选中 `xiaomi_be7000`，跑通 UBI 镜像打包。
-2. 编 A/B 两版 initramfs itb，真机 tftpboot 验证 FIT config 匹配（不刷机）。
-3. B 验证通过后把 `BE7000_DTS_CONFIG` 默认切到 `config@be7000`，产出正式 a73 sysupgrade 并实机验证。
+1. 全量 `make -j4` 产出 A 版（默认 `config@al02-c6`）sysupgrade + initramfs itb。
+2. 用变量覆盖编 B 版（`config@be7000`）initramfs itb，核对两版 FIT config 名。
+3. 真机 tftpboot 验证 FIT config 匹配（只进 RAM，不刷机）；B 通过后把 `BE7000_DTS_CONFIG` 默认切到 `config@be7000`。
 4. 按主线 ath12k 补丁顺序重放 301/305/911，验证 Wi-Fi 与双频切换。
 5. 功能稳定后向主线提交更新版 PR（替代落后的 #20604），并评估 BeamWRT 的 MLO 第三模式与免重启切换。
