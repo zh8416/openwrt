@@ -1,0 +1,10 @@
+{
+	"luci-app-be7000-radio": {
+		"description": "Xiaomi BE7000 5 GHz radio mode",
+		"access": {
+			"rpc": {
+				"methods": [ "be7000.radio.status", "be7000.radio.set" ]
+			}
+		}
+	}
+}
