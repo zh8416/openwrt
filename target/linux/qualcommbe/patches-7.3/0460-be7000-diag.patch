@@ -1,0 +1,68 @@
+--- a/drivers/net/phy/qcom/qca808x.c
++++ b/drivers/net/phy/qcom/qca808x.c
+@@ -482,6 +482,9 @@
+ 	u32 ch_id = 0;
+ 	int ret;
+ 
++	pr_info("BE7000DIAG: qca808x_probe addr=%d interface=%d\n",
++		phydev->mdio.addr, phydev->interface);
++
+ 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
+ 	if (!priv)
+ 		return -ENOMEM;
+@@ -577,6 +580,10 @@
+ 	ret = genphy_read_status(phydev);
+ 	if (ret)
+ 		return ret;
++
++	if (phydev->link)
++		pr_info("BE7000DIAG: read_status addr=%d LINK UP speed=%d if=%d\n",
++			phydev->mdio.addr, phydev->speed, phydev->interface);
+ 
+ 	/* qca8081 takes the different bits for speed value from at803x */
+ 	ss_mask.speed_mask = QCA808X_SS_SPEED_MASK;
+@@ -1110,6 +1117,9 @@
+ {
+ 	int ret;
+ 
++	pr_info("BE7000DIAG: qca8084_config_init addr=%d interface=%d\n",
++		phydev->mdio.addr, phydev->interface);
++
+ 	/* phylib preserves the EEE advertisement found at probe, and
+ 	 * this PHY advertises EEE out of reset. EEE trains badly with
+ 	 * some link partners (ISP ONTs at 1G were reported with rx CRC
+@@ -1154,15 +1164,21 @@
+ 	/* Adjust MSE threshold value to avoid link issue with
+ 	 * some link partner.
+ 	 */
+-	return phy_write_mmd(phydev, MDIO_MMD_PMAPMD,
+-			     QCA8084_MSE_THRESHOLD,
+-			     QCA8084_MSE_THRESHOLD_2P5G_VAL);
++	ret = phy_write_mmd(phydev, MDIO_MMD_PMAPMD,
++			    QCA8084_MSE_THRESHOLD,
++			    QCA8084_MSE_THRESHOLD_2P5G_VAL);
++	pr_info("BE7000DIAG: qca8084_config_init DONE addr=%d if=%d ret=%d\n",
++		phydev->mdio.addr, phydev->interface, ret);
++	return ret;
+ }
+ 
+ static void qca8084_link_change_notify(struct phy_device *phydev)
+ {
+ 	struct qca808x_shared_priv *shared_priv;
+ 	int ret;
++
++	pr_info("BE7000DIAG: qca8084_link_change addr=%d link=%d speed=%d if=%d\n",
++		phydev->mdio.addr, phydev->link, phydev->speed, phydev->interface);
+ 
+ 	/* Assert the FIFO between PHY and MAC. */
+ 	ret = phy_modify(phydev, QCA8084_FIFO_CONTROL,
+@@ -1365,6 +1381,9 @@
+ 	struct reset_control *rstc;
+ 	struct clk *clk;
+ 	int ret;
++
++	pr_info("BE7000DIAG: qca8084_probe addr=%d interface=%d\n",
++		phydev->mdio.addr, phydev->interface);
+ 
+ 	ret = devm_of_phy_package_join(dev, phydev, sizeof(*shared_priv));
+ 	if (ret)
