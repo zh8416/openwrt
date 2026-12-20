@@ -1,0 +1,60 @@
+#!/bin/sh
+# BE7000 earliest user-space diagnostic.
+# Runs in preinit_essential (before overlay mount / mdev), so it must create
+# the UBI device node itself because CONFIG_DEVTMPFS is not set.
+# Writes full kernel log to persistent UBI "debuglog" volume.
+# Read from U-Boot: ubi part fs; ubi read 0x5f000000 debuglog; md.b 5f000000 20000
+
+be7000_earlylog() {
+	local log=/tmp/be7000-earlylog.txt
+	local vol="" d dev major minor
+
+	{
+		echo "=== BE7000 EARLY PREINIT DIAG ==="
+		echo "DATE: $(date)"
+		echo "=== CMDLINE ==="
+		cat /proc/cmdline 2>/dev/null
+		echo "=== DMESG (kernel log) ==="
+		dmesg 2>/dev/null
+		echo "=== UBI SYSFS ==="
+		for d in /sys/class/ubi/ubi0_*; do
+			[ -d "$d" ] || continue
+			echo "VOL $(basename "$d") name=$(cat "$d/name" 2>/dev/null) dev=$(cat "$d/dev" 2>/dev/null)"
+		done
+		echo "=== MTABLE ==="
+		cat /proc/mtd 2>/dev/null
+		echo "=== NET DEVICES (early) ==="
+		ls -l /sys/class/net 2>/dev/null
+		echo "=== STAGE: preinit_essential reached ==="
+		echo "=== END ==="
+	} > "$log" 2>/dev/null
+
+	# Find debuglog volume via sysfs name, get its dev major:minor
+	for d in /sys/class/ubi/ubi0_*; do
+		[ -d "$d" ] || continue
+		[ "$(cat "$d/name" 2>/dev/null)" = "debuglog" ] && {
+			vol="/dev/$(basename "$d")"
+			dev="$(cat "$d/dev" 2>/dev/null)"
+			break
+		}
+	done
+
+	# Create device node manually (no devtmpfs in preinit)
+	if [ -n "$dev" ] && [ ! -e "$vol" ]; then
+		major="${dev%%:*}"
+		minor="${dev##*:}"
+		mkdir -p /dev
+		mknod "$vol" c "$major" "$minor" 2>/dev/null
+	fi
+
+	if [ -e "$vol" ] && [ -x /usr/sbin/ubiupdatevol ]; then
+		/usr/sbin/ubiupdatevol "$vol" "$log" 2>/dev/null && \
+			echo "BE7000-EARLYLOG-WRITTEN $(wc -c < "$log") bytes to $vol dev=$dev" > /dev/kmsg 2>/dev/null || \
+			echo "BE7000-EARLYLOG-WRITE-FAILED $vol dev=$dev" > /dev/kmsg 2>/dev/null
+	else
+		echo "BE7000-EARLYLOG-NO-VOL vol=$vol dev=$dev" > /dev/kmsg 2>/dev/null
+	fi
+	return 0
+}
+
+boot_hook_add preinit_essential be7000_earlylog

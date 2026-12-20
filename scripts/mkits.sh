@@ -20,7 +20,8 @@ usage() {
 
 	printf "\n\t-A ==> set architecture to 'arch'"
 	printf "\n\t-C ==> set compression type 'comp'"
-	printf "\n\t-c ==> set config name 'config'"
+	printf "\n\t-c ==> set config name 'config' (one or more space-separated aliases)"
+	printf "\n\t-b ==> append bootargs to FIT bootargs"
 	printf "\n\t-a ==> set load address to 'addr' (hex)"
 	printf "\n\t-e ==> set entry point to 'entry' (hex)"
 	printf "\n\t-f ==> set device tree compatible string"
@@ -49,11 +50,12 @@ LOADABLES=
 DTOVERLAY=
 DTADDR=
 
-while getopts ":A:a:c:C:D:d:e:f:i:k:l:n:o:O:v:r:s:H:" OPTION
+while getopts ":A:a:b:c:C:D:d:e:f:i:k:l:n:o:O:v:r:s:H:" OPTION
 do
 	case $OPTION in
 		A ) ARCH=$OPTARG;;
 		a ) LOAD_ADDR=$OPTARG;;
+		b ) APPEND_BOOTARGS=$OPTARG;;
 		c ) CONFIG=$OPTARG;;
 		C ) COMPRESS=$OPTARG;;
 		D ) DEVICE=$OPTARG;;
@@ -197,11 +199,33 @@ OVCONFIGS=""
 done
 
 # Create a default, fully populated DTS file
+APPEND_BOOTARGS_PROP=
+if [ -n "$APPEND_BOOTARGS" ]; then
+	APPEND_BOOTARGS_PROP="\tappend-bootargs = \"$APPEND_BOOTARGS\";"
+fi
+
+# One configuration node per requested config name (all share kernel/fdt).
+# BE7000 needs several aliases so the third-party U-Boot config_select()
+# matches whichever machid-derived candidate list the board reports.
+CONFIG_NODES=
+for cfg in $CONFIG; do
+	CONFIG_NODES="${CONFIG_NODES}
+		${cfg} {
+			description = \"OpenWrt ${DEVICE}\";
+			kernel = \"kernel${REFERENCE_CHAR}1\";
+			${FDT_PROP}
+			${LOADABLES:+loadables = ${LOADABLES};}
+			${COMPATIBLE_PROP}
+			${INITRD_PROP}
+		};"
+done
+
 DATA="/dts-v1/;
 
 / {
 	description = \"${ARCH_UPPER} OpenWrt FIT (Flattened Image Tree)\";
 	#address-cells = <1>;
+	${APPEND_BOOTARGS_PROP}
 
 	images {
 		kernel${REFERENCE_CHAR}1 {
@@ -227,15 +251,8 @@ ${ROOTFS_NODE}
 	};
 
 	configurations {
-		default = \"${CONFIG}\";
-		${CONFIG} {
-			description = \"OpenWrt ${DEVICE}\";
-			kernel = \"kernel${REFERENCE_CHAR}1\";
-			${FDT_PROP}
-			${LOADABLES:+loadables = ${LOADABLES};}
-			${COMPATIBLE_PROP}
-			${INITRD_PROP}
-		};
+		default = \"${CONFIG%% *}\";
+		${CONFIG_NODES}
 		${OVCONFIGS}
 	};
 };"

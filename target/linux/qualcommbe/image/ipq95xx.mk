@@ -1,10 +1,12 @@
 DTS_DIR := $(DTS_DIR)/qcom
 
-# Xiaomi BE7000 FIT config name (single switch point)
-#   A = config@al02-c6  : legacy-fork real-device verified layout (short-term default)
-#   B = config@be7000   : upstream PR #20604 naming (long-term target, not yet device-verified)
-# Switch to B with:  make BE7000_DTS_CONFIG=config@be7000 ...
-BE7000_DTS_CONFIG ?= config@al02-c6
+# Xiaomi BE7000 FIT config aliases.
+# The third-party U-Boot config_select() walks a machid-derived candidate
+# list and boots the first config name it finds in the FIT.  The real board
+# has been observed reporting both AL02_C6 and AL02_C1 style candidate sets,
+# so ship all aliases (same kernel+fdt) to match whichever one it asks for.
+# This mirrors the known-good BeamWRT 1.6.8 kernel.its.
+BE7000_DTS_CONFIG ?= config@al02-c6 config@al02-c1 config-al02-c1 config@rdp418 config-rdp418
 
 define Device/8devices_kiwi-dvk
 	$(call Device/FitImage)
@@ -76,6 +78,10 @@ define Device/xiaomi_be7000
 	DEVICE_MODEL := BE7000
 	DEVICE_DTS := ipq9574-be7000
 	DEVICE_DTS_CONFIG := $(BE7000_DTS_CONFIG)
+	# Align with known-good BeamWRT 1.6.8 UBI layout:
+	#   kernel(0) / rootfs(1) / rootfs_data(2), root on ubiblock0_1.
+	# No debuglog volume, so rootfs is vol1.
+	DEVICE_FIT_BOOTARGS := ubi.block=0,rootfs root=/dev/ubiblock0_1 clk_ignore_unused loglevel=8
 	BLOCKSIZE := 128k
 	PAGESIZE := 2048
 	SOC := ipq9574
@@ -84,7 +90,7 @@ define Device/xiaomi_be7000
 	# only affects the build-time guard, not the on-flash partition layout.
 	KERNEL_SIZE := 6400k
 	IMAGE_SIZE := 32116k
-	DEVICE_PACKAGES := kmod-ath12k ath12k-firmware-qcn9274 ipq-wifi-xiaomi_be7000
+	DEVICE_PACKAGES := kmod-ath11k-ahb ath11k-firmware-ipq9574 kmod-ath12k ath12k-firmware-qcn9274 ipq-wifi-xiaomi_be7000
 	IMAGE/sysupgrade.bin := append-kernel | pad-to 64k | append-rootfs | pad-rootfs | check-size | append-metadata
 endef
 TARGET_DEVICES += xiaomi_be7000

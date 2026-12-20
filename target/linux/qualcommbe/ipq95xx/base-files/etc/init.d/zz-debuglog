@@ -1,0 +1,46 @@
+#!/bin/sh /etc/rc.common
+# Persistent boot diagnostics for Xiaomi BE7000.
+START=99
+
+write_diag() {
+	local log=/tmp/be7000-debuglog.txt
+	{
+		echo "=== KERNEL COMMAND LINE ==="
+		cat /proc/cmdline
+		echo "=== UBI VOLUMES ==="
+		cat /proc/mtd 2>/dev/null
+		ubinfo -a 2>/dev/null
+		echo "=== DMESG ==="
+		dmesg 2>/dev/null
+		echo "=== IP ADDR ==="
+		ip addr 2>/dev/null
+		echo "=== IP LINK ==="
+		ip link 2>/dev/null
+		echo "=== NET DEVICES ==="
+		ls -l /sys/class/net 2>/dev/null
+		echo "=== NETWORK CONFIG ==="
+		cat /etc/config/network 2>/dev/null
+		echo "=== SYSTEM LOG ==="
+		logread 2>/dev/null
+		echo "=== END ==="
+	} > "$log"
+
+	# overlay copy (survives reboot, readable if network recovers)
+	mkdir -p /root/be7000-diag
+	cp "$log" /root/be7000-diag/bootlog.txt 2>/dev/null
+	echo "BE7000-DIAG-WRITTEN $(date)" > /root/be7000-diag/DONE 2>/dev/null
+
+	# UBI volume: find debuglog by name via sysfs, fallback to ubi0_0
+	local vol=""
+	local d nr
+	for d in /sys/class/ubi/ubi0_*; do
+		[ -d "$d" ] || continue
+		[ "$(cat "$d/name" 2>/dev/null)" = "debuglog" ] && { vol="/dev/$(basename "$d")"; break; }
+	done
+	[ -z "$vol" ] && vol=/dev/ubi0_0
+	ubiupdatevol "$vol" "$log" >/dev/null 2>&1 && \
+		logger -t be7000-diag "wrote $(wc -c < "$log") bytes to $vol" || \
+		logger -t be7000-diag "FAILED ubiupdatevol $vol"
+}
+
+start() { write_diag; }
