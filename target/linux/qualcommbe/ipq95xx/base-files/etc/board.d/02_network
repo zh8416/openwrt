@@ -49,6 +49,8 @@ ipq95xx_setup_wlan()
 	xiaomi,be7000-es)
 		ucidef_add_wlan "$DEV_PATH_AHB"
 		ucidef_add_wlan "$DEV_PATH_PCIE2"
+		ucidef_set_country "CN"
+		ucidef_set_wireless "all" "OpenWrt"
 		;;
 	esac
 }
