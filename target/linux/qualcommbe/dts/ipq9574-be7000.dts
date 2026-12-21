@@ -374,15 +374,18 @@
 &cpu2 { cpu-supply = <&ipq9574_s1>; };
 &cpu3 { cpu-supply = <&ipq9574_s1>; };
 
-/* Keep the early-boot watchdog handshake properties from the known-good
- * BeamWRT 1.6.8 DTS. The mainline qcom-wdt.c ignores the qcom,trial-*
- * properties but still probes and takes over/pings a bootloader-started WDT.
+/* Keep the early-boot watchdog handshake from the known-good BeamWRT 1.6.8 DTS,
+ * but disable the experimental "trial watchdog" policy: with no userspace
+ * keeper pinging /dev/watchdog the driver latched trial_expired at the 90s
+ * pre-handoff deadline and programmed a terminal 8s bark / 10s bite, which
+ * silently reset the board about 3 minutes after boot with no panic trace.
+ * Plain early-boot mode hands the bootloader-armed WDT over to the watchdog
+ * core, which pings it forever (watchdog_set_nowayout), so the hardware
+ * reset-on-hang protection is kept.
  */
 &watchdog {
 	qcom,early-boot-watchdog;
 	qcom,early-boot-dump-pretimeout-sec = <8>;
-	qcom,trial-pre-handoff-deadline-sec = <90>;
-	qcom,trial-unconfirmed-ping-window-sec = <300>;
 	timeout-sec = <32>;
 	status = "okay";
 };
