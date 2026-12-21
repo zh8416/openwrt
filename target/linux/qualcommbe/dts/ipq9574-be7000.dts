@@ -412,6 +412,11 @@
 		compatible = "pci17cb,1109";
 		reg = <0 0 0 0 0>;
 		qcom,board_id = <0x02>;
+		/* Split-PHY design: one PCIe radio with two MACs. The
+		 * ath12k driver uses this to select the dual-MAC firmware
+		 * image when the QCN9274 OTP carries no usable board id.
+		 */
+		qcom,split-phy;
 		qcom,num-radios = <1>;
 		nvmem-cells = <&macaddr_art_0 5>;
 		nvmem-cell-names = "mac-address";

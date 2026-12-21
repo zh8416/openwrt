@@ -1,39 +1,22 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: BE7000 firmware project <be7000@local>
-Date: Mon, 21 Dec 2026 00:00:00 +0000
-Subject: [PATCH] wifi: ath12k: let the DT board id select the dual-MAC firmware
+Date: Mon, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] wifi: ath12k: include of.h for split-phy board id handling
 
-BE7000: QCN9274 OTP carries no usable board id; the board id comes
-from DT (qcom,board_id). Let the DT value also pick the firmware
-image (dual-MAC bit 0x1000), matching vendor cnss2 behaviour.
+BE7000: the QCN9274 OTP carries no usable board id, so ath12k falls
+back to the qcom,split-phy DT property to pick the dual-MAC firmware
+image (see the split-PHY topology handling in mhi.c). That code needs
+struct device of_node access, so include <linux/of.h>.
 
 ---
 
 --- a/drivers/net/wireless/ath/ath12k/mhi.c
 +++ b/drivers/net/wireless/ath/ath12k/mhi.c
 @@ -6,6 +6,7 @@
- 
+
  #include <linux/msi.h>
  #include <linux/pci.h>
 +#include <linux/of.h>
  #include <linux/property.h>
  #include <linux/firmware.h>
- 
-@@ -218,6 +219,17 @@
- 		}
- 	}
- 
-+	/* Boards whose QCN9274 OTP carries no usable board id set it in DT
-+	 * (qcom,board_id). Let the same value pick the dual-MAC image.
-+	 */
-+	if (ab->dev->of_node &&
-+	    (!of_property_read_u32(ab->dev->of_node, "qcom,board_id", &board_id) ||
-+	     of_property_read_u32(ab->dev->of_node, "qcom,board-id", &board_id))) {
-+		dualmac = !!(board_id & OTP_VALID_DUALMAC_BOARD_ID_MASK);
-+		ath12k_info(ab, "DT board id 0x%x, %s firmware image\n", board_id,
-+			    dualmac ? "dual-MAC" : "single-MAC");
-+	}
-+
- 	if (dualmac) {
- 		if (ab->fw.amss_dualmac_data && ab->fw.amss_dualmac_len > 0) {
- 			/* use MHI firmware file from firmware-N.bin
+
