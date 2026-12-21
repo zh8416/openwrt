@@ -1,0 +1,70 @@
+From: ViKing <viking.yfy@qq.com>
+Date: Tue, 15 Dec 2026 12:36:45 +0800
+Subject: [PATCH] luci-app-router-tool: refresh mapped Ethernet ports on overview
+
+Combine board ports with live adapters referenced by interfaces. Refresh
+network and firewall data before each overview poll so changes made in
+another tab also update the port badges. Retry transient load failures.
+
+Signed-off-by: ViKing <viking.yfy@qq.com>
+
+--- a/htdocs/luci-static/resources/view/status/index-router-tool.js
++++ b/htdocs/luci-static/resources/view/status/index-router-tool.js
+@@ -4,6 +4,7 @@
+ 'require poll';
+ 'require fs';
+ 'require network';
++'require uci';
+ 'require ui';
+ 
+ return view.extend({
+@@ -42,6 +43,7 @@
+ 			}
+ 
+ 			if (typeof(includes[i].load) == 'function') {
++				includes[i].failed = false;
+ 				tasks.push(includes[i].load().catch(L.bind(function() {
+ 					this.failed = true;
+ 				}, includes[i])));
+@@ -57,6 +59,12 @@
+ 	},
+ 
+ 	poll_status: function(includes, containers, first_load) {
++		/* The read-only overview may stay open while another tab applies
++		 * interface and zone changes. Reload both before refreshing devices.
++		 */
++		if (!first_load)
++			uci.unload([ 'network', 'firewall' ]);
++
+ 		return network.flushCache().then(L.bind(
+ 			this.invokeIncludesLoad, this, includes, first_load
+ 		)).then(function(results) {
+--- a/htdocs/luci-static/resources/view/status/ports-router-tool.js
++++ b/htdocs/luci-static/resources/view/status/ports-router-tool.js
+@@ -175,7 +175,7 @@
+ 	buildVLANMappings(vlanmap);
+ 
+ 	for (let net of networks) {
+-		const l3dev = net.getDevice();
++		const l3dev = net.getDevice() || net.getL2Device();
+ 
+ 		if (!l3dev)
+ 			continue;
+@@ -197,7 +197,7 @@
+ 			if (!netmap[nn])
+ 				continue;
+ 
+-			const l3dev = netmap[nn].getDevice();
++			const l3dev = netmap[nn].getDevice() || netmap[nn].getL2Device();
+ 
+ 			if (!l3dev)
+ 				continue;
+@@ -325,7 +325,7 @@
+ }
+ 
+ function renderNetworkBadge(network, zonename) {
+-	const l3dev = network.getDevice();
++	const l3dev = network.getDevice() || network.getL2Device();
+ 	const span = E('span', { 'class': 'ifacebadge', 'style': 'margin:.125em 0' }, [
+ 		E('span', {
+ 			'class': 'zonebadge',
