@@ -418,6 +418,16 @@
 		 */
 		qcom,split-phy;
 		qcom,num-radios = <1>;
+		/* Xiaomi BE7000 runtime 5 GHz radio mode (dual/tri-band).
+		 * Selected by the ath12k be7000_dual module parameter; see
+		 * luci-app-be7000-radio. The two RF switch GPIOs are owned
+		 * by the ath12k driver. */
+		xiaomi,selectable-radio-mode;
+		rf-low-gpios = <&tlmm 6 GPIO_ACTIVE_HIGH>;
+		rf-high-gpios = <&tlmm 7 GPIO_ACTIVE_HIGH>;
+		qcom,ath12k-fw-memory-mode = <1>;
+		qcom,force-unique-qrtr-id;
+		qcom,calibration-variant = "Xiaomi-BE7000";
 		nvmem-cells = <&macaddr_art_0 5>;
 		nvmem-cell-names = "mac-address";
 		memory-region = <&qcn9224_pcie2_region>, <&mlo_global_mem>;
