@@ -103,13 +103,13 @@ define Package/ath11k-firmware-ipq6018/install
 endef
 
 define Package/ath11k-firmware-ipq9574/install
-	$(INSTALL_DIR) $(1)/lib/firmware/IPQ9574
+	$(INSTALL_DIR) $(1)/lib/firmware/ath11k/IPQ9574/hw1.0
 	$(INSTALL_DATA) \
 		$(BUILD_DIR)/$(ATH11K_LEGACY_FW_SUBDIR)/$(ATH11K_IPQ9574_SUBDIR)/q6_fw.mdt \
 		$(BUILD_DIR)/$(ATH11K_LEGACY_FW_SUBDIR)/$(ATH11K_IPQ9574_SUBDIR)/q6_fw.b?? \
 		$(BUILD_DIR)/$(ATH11K_LEGACY_FW_SUBDIR)/$(ATH11K_IPQ9574_SUBDIR)/m3_fw.mdt \
 		$(BUILD_DIR)/$(ATH11K_LEGACY_FW_SUBDIR)/$(ATH11K_IPQ9574_SUBDIR)/m3_fw.b?? \
-		$(1)/lib/firmware/IPQ9574/
+		$(1)/lib/firmware/ath11k/IPQ9574/hw1.0/
 	$(INSTALL_DIR) $(1)/usr/share/licenses/ath11k-firmware-ipq9574
 	$(INSTALL_DATA) \
 		$(BUILD_DIR)/$(ATH11K_LEGACY_FW_SUBDIR)/ath11k-firmware/LICENSE.md \
