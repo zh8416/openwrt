@@ -1,0 +1,473 @@
+From: Timofey Maykov <itnitro@gmail.com>
+Subject: [PATCH] watchdog: qcom-wdt: enforce bounded trial deadlines
+
+OpenWrt initd opens /dev/watchdog before kmodloader and preinit, then procd
+keeps pinging it every five seconds. That can make a userspace hang before
+the S99 trial guard immortal.
+
+KPSS has a 20-bit counter clocked at 32 kHz, so its single-countdown
+maximum is 32 seconds. Give the opted-in trial a 90-second absolute
+pre-handoff deadline using a bounded hrtimer schedule. Each refresh happens
+before bark with a four-second margin, the last programming targets
+bark/bite at about 82/90 seconds, and a kernel stall still bites within one
+hardware countdown. Ordinary initd/procd opens, pings and timeout changes
+cannot move this deadline.
+
+The explicit S99 handoff requires the validated 30/8 configuration, rearms
+once and opens a 300-second keepalive window. Later timeout changes are
+rejected. Once the absolute boottime deadline passes, further keepalives
+are ignored. Serialize all timer configuration, handoff and watchdog
+operations so no concurrent ioctl can race the MMIO programming. The bark
+message reports the actual programmed bark/bite pair.
+
+All deadline behavior remains conditional on trial-only DT properties.
+Normal Qualcomm watchdog users retain their existing behavior.
+
+Signed-off-by: Timofey Maykov <itnitro@gmail.com>
+---
+--- a/drivers/watchdog/qcom-wdt.c
++++ b/drivers/watchdog/qcom-wdt.c
+@@ -4,10 +4,12 @@
+ #include <linux/bits.h>
+ #include <linux/clk.h>
+ #include <linux/delay.h>
++#include <linux/hrtimer.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
+ #include <linux/kernel.h>
+ #include <linux/kmsg_dump.h>
++#include <linux/ktime.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -22,6 +24,7 @@
+ };
+ 
+ #define QCOM_WDT_ENABLE		BIT(0)
++#define QCOM_WDT_TRIAL_REFRESH_MARGIN	4U
+ 
+ static const u32 reg_offset_data_apcs_tmr[] = {
+ 	[WDT_RST] = 0x38,
+@@ -51,6 +54,17 @@
+ 	void __iomem		*base;
+ 	const u32		*layout;
+ 	bool			early_boot_dump;
++	bool			trial_policy;
++	bool			trial_handoff;
++	u32			trial_ping_window;
++	ktime_t		trial_ping_deadline;
++	u32			trial_pre_handoff_deadline;
++	ktime_t		trial_pre_handoff_expires;
++	struct hrtimer		trial_pre_handoff_timer;
++	/* Serializes trial policy state and watchdog MMIO programming. */
++	spinlock_t		config_lock;
++	u32			programmed_bark;
++	u32			programmed_bite;
+ };
+ 
+ static void __iomem *wdt_addr(struct qcom_wdt *wdt, enum wdt_reg reg)
+@@ -69,8 +83,11 @@
+ 	struct watchdog_device *wdd = arg;
+ 
+ 	if (to_qcom_wdt(wdd)->early_boot_dump) {
+-		pr_emerg("trial watchdog bark after %us; dumping kmsg before bite\n",
+-			 wdd->timeout - wdd->pretimeout);
++		struct qcom_wdt *wdt = to_qcom_wdt(wdd);
++
++		pr_emerg("trial watchdog bark at programmed %us/%us bark/bite; dumping kmsg\n",
++			 READ_ONCE(wdt->programmed_bark),
++			 READ_ONCE(wdt->programmed_bite));
+ 		kmsg_dump_desc(KMSG_DUMP_OOPS, "qcom-wdt trial early-boot bark");
+ 		return IRQ_HANDLED;
+ 	}
+@@ -80,54 +97,232 @@
+ 	return IRQ_HANDLED;
+ }
+ 
+-static int qcom_wdt_start(struct watchdog_device *wdd)
++static void qcom_wdt_hw_program_locked(struct qcom_wdt *wdt,
++				       unsigned int timeout,
++				       unsigned int pretimeout)
+ {
+-	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
+-	unsigned int bark = wdd->timeout - wdd->pretimeout;
++	unsigned int bark = timeout - pretimeout;
+ 
++	WRITE_ONCE(wdt->programmed_bark, bark);
++	WRITE_ONCE(wdt->programmed_bite, timeout);
+ 	writel(0, wdt_addr(wdt, WDT_EN));
+ 	writel(1, wdt_addr(wdt, WDT_RST));
+ 	writel(bark * wdt->rate, wdt_addr(wdt, WDT_BARK_TIME));
+-	writel(wdd->timeout * wdt->rate, wdt_addr(wdt, WDT_BITE_TIME));
++	writel(timeout * wdt->rate, wdt_addr(wdt, WDT_BITE_TIME));
+ 	writel(QCOM_WDT_ENABLE, wdt_addr(wdt, WDT_EN));
++}
++
++static int qcom_wdt_hw_start(struct watchdog_device *wdd)
++{
++	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
++	unsigned long flags;
++
++	spin_lock_irqsave(&wdt->config_lock, flags);
++	qcom_wdt_hw_program_locked(wdt, wdd->timeout, wdd->pretimeout);
++	spin_unlock_irqrestore(&wdt->config_lock, flags);
++	return 0;
++}
++
++static int qcom_wdt_hw_stop(struct watchdog_device *wdd)
++{
++	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
++	unsigned long flags;
++
++	spin_lock_irqsave(&wdt->config_lock, flags);
++	writel(0, wdt_addr(wdt, WDT_EN));
++	spin_unlock_irqrestore(&wdt->config_lock, flags);
++	return 0;
++}
++
++static bool qcom_wdt_trial_refresh_allowed_locked(struct qcom_wdt *wdt)
++{
++	if (!wdt->trial_policy)
++		return true;
++	if (!READ_ONCE(wdt->trial_handoff))
++		return false;
++
++	return ktime_before(ktime_get_boottime(),
++			    READ_ONCE(wdt->trial_ping_deadline));
++}
++
++static int qcom_wdt_start(struct watchdog_device *wdd)
++{
++	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
++	unsigned long flags;
++
++	spin_lock_irqsave(&wdt->config_lock, flags);
++	if (qcom_wdt_trial_refresh_allowed_locked(wdt))
++		qcom_wdt_hw_program_locked(wdt, wdd->timeout, wdd->pretimeout);
++	spin_unlock_irqrestore(&wdt->config_lock, flags);
+ 	return 0;
+ }
+ 
+ static int qcom_wdt_stop(struct watchdog_device *wdd)
+ {
+ 	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
++	unsigned long flags;
+ 
++	if (wdt->trial_policy)
++		return 0;
++	spin_lock_irqsave(&wdt->config_lock, flags);
+ 	writel(0, wdt_addr(wdt, WDT_EN));
++	spin_unlock_irqrestore(&wdt->config_lock, flags);
+ 	return 0;
+ }
+ 
+ static int qcom_wdt_ping(struct watchdog_device *wdd)
+ {
+ 	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
++	unsigned long flags;
+ 
+-	writel(1, wdt_addr(wdt, WDT_RST));
++	spin_lock_irqsave(&wdt->config_lock, flags);
++	if (qcom_wdt_trial_refresh_allowed_locked(wdt))
++		writel(1, wdt_addr(wdt, WDT_RST));
++	spin_unlock_irqrestore(&wdt->config_lock, flags);
+ 	return 0;
+ }
+ 
+ static int qcom_wdt_set_timeout(struct watchdog_device *wdd,
+ 				unsigned int timeout)
+ {
++	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
++	unsigned long flags;
++
++	spin_lock_irqsave(&wdt->config_lock, flags);
++	if (wdt->trial_policy && wdt->trial_handoff &&
++	    timeout != wdd->timeout) {
++		spin_unlock_irqrestore(&wdt->config_lock, flags);
++		return -EPERM;
++	}
+ 	wdd->timeout = timeout;
+-	return qcom_wdt_start(wdd);
++	if (qcom_wdt_trial_refresh_allowed_locked(wdt))
++		qcom_wdt_hw_program_locked(wdt, wdd->timeout, wdd->pretimeout);
++	spin_unlock_irqrestore(&wdt->config_lock, flags);
++	return 0;
+ }
+ 
+ static int qcom_wdt_set_pretimeout(struct watchdog_device *wdd,
+ 				   unsigned int timeout)
+ {
++	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
++	unsigned long flags;
++
++	spin_lock_irqsave(&wdt->config_lock, flags);
++	if (wdt->trial_policy && wdt->trial_handoff &&
++	    timeout != wdd->pretimeout) {
++		spin_unlock_irqrestore(&wdt->config_lock, flags);
++		return -EPERM;
++	}
+ 	wdd->pretimeout = timeout;
+-	return qcom_wdt_start(wdd);
++	if (qcom_wdt_trial_refresh_allowed_locked(wdt))
++		qcom_wdt_hw_program_locked(wdt, wdd->timeout, wdd->pretimeout);
++	spin_unlock_irqrestore(&wdt->config_lock, flags);
++	return 0;
+ }
+ 
++static enum hrtimer_restart qcom_wdt_trial_pre_handoff(struct hrtimer *timer)
++{
++	struct qcom_wdt *wdt = container_of(timer, struct qcom_wdt,
++					   trial_pre_handoff_timer);
++	unsigned int interval, remaining;
++	unsigned long flags;
++	ktime_t now;
++	s64 remaining_ms;
++
++	spin_lock_irqsave(&wdt->config_lock, flags);
++	if (wdt->trial_handoff)
++		goto stop;
++	if (wdt->wdd.timeout <= wdt->wdd.pretimeout +
++				QCOM_WDT_TRIAL_REFRESH_MARGIN ||
++	    wdt->wdd.timeout > wdt->wdd.max_timeout)
++		goto stop;
++
++	now = ktime_get_boottime();
++	remaining_ms = ktime_ms_delta(wdt->trial_pre_handoff_expires, now);
++	if (remaining_ms <= 0)
++		goto stop;
++	remaining = DIV_ROUND_UP_ULL(remaining_ms, MSEC_PER_SEC);
++	if (remaining <= wdt->wdd.pretimeout)
++		goto stop;
++	if (remaining <= wdt->wdd.timeout) {
++		qcom_wdt_hw_program_locked(wdt, remaining,
++					   wdt->wdd.pretimeout);
++		goto stop;
++	}
++
++	writel(1, wdt_addr(wdt, WDT_RST));
++	interval = wdt->wdd.timeout - wdt->wdd.pretimeout -
++		   QCOM_WDT_TRIAL_REFRESH_MARGIN;
++	interval = min(interval, remaining - wdt->wdd.timeout);
++	hrtimer_forward_now(timer, ktime_set(max(interval, 1U), 0));
++	spin_unlock_irqrestore(&wdt->config_lock, flags);
++	return HRTIMER_RESTART;
++stop:
++	spin_unlock_irqrestore(&wdt->config_lock, flags);
++	return HRTIMER_NORESTART;
++}
++
++static ssize_t trial_handoff_show(struct device *dev,
++				  struct device_attribute *attr, char *buf)
++{
++	struct qcom_wdt *wdt = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%u\n", READ_ONCE(wdt->trial_handoff));
++}
++
++static ssize_t trial_handoff_store(struct device *dev,
++				   struct device_attribute *attr,
++				   const char *buf, size_t count)
++{
++	struct qcom_wdt *wdt = dev_get_drvdata(dev);
++	ssize_t ret = count;
++	unsigned long flags;
++
++	if (!sysfs_streq(buf, "1"))
++		return -EINVAL;
++
++	spin_lock_irqsave(&wdt->config_lock, flags);
++	if (wdt->trial_handoff) {
++		ret = -EBUSY;
++		goto out;
++	}
++	if (wdt->wdd.timeout != 30 || wdt->wdd.pretimeout != 8 ||
++	    wdt->wdd.timeout > wdt->wdd.max_timeout) {
++		ret = -ERANGE;
++		goto out;
++	}
++
++	WRITE_ONCE(wdt->trial_ping_deadline,
++		   ktime_add_ns(ktime_get_boottime(),
++				(u64)wdt->trial_ping_window * NSEC_PER_SEC));
++	qcom_wdt_hw_program_locked(wdt, wdt->wdd.timeout, wdt->wdd.pretimeout);
++	WRITE_ONCE(wdt->trial_handoff, true);
++out:
++	spin_unlock_irqrestore(&wdt->config_lock, flags);
++	if (ret == count) {
++		hrtimer_cancel(&wdt->trial_pre_handoff_timer);
++		dev_notice(dev, "trial watchdog handed off; keepalives expire in %us\n",
++			   wdt->trial_ping_window);
++	}
++	return ret;
++}
++static DEVICE_ATTR_RW(trial_handoff);
++
++static struct attribute *qcom_wdt_trial_attrs[] = {
++	&dev_attr_trial_handoff.attr,
++	NULL,
++};
++
++static const struct attribute_group qcom_wdt_trial_group = {
++	.attrs = qcom_wdt_trial_attrs,
++};
++
+ static int qcom_wdt_restart(struct watchdog_device *wdd, unsigned long action,
+ 			    void *data)
+ {
+ 	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
+ 	u32 timeout;
++	unsigned long flags;
+ 
+ 	/*
+ 	 * Trigger watchdog bite:
+@@ -135,6 +330,7 @@
+ 	 */
+ 	timeout = 128 * wdt->rate / 1000;
+ 
++	spin_lock_irqsave(&wdt->config_lock, flags);
+ 	writel(0, wdt_addr(wdt, WDT_EN));
+ 	writel(1, wdt_addr(wdt, WDT_RST));
+ 	writel(timeout, wdt_addr(wdt, WDT_BARK_TIME));
+@@ -145,6 +341,7 @@
+ 	 * Actually make sure the above sequence hits hardware before sleeping.
+ 	 */
+ 	wmb();
++	spin_unlock_irqrestore(&wdt->config_lock, flags);
+ 
+ 	mdelay(150);
+ 	return 0;
+@@ -212,6 +409,8 @@
+ 	u32 percpu_offset;
+ 	bool early_boot_watchdog;
+ 	u32 early_boot_pretimeout;
++	u32 trial_ping_window;
++	u32 trial_pre_handoff_deadline;
+ 	int irq, ret;
+ 	struct clk *clk;
+ 
+@@ -225,6 +424,10 @@
+ 	if (!wdt)
+ 		return -ENOMEM;
+ 
++	spin_lock_init(&wdt->config_lock);
++	hrtimer_setup(&wdt->trial_pre_handoff_timer,
++		      qcom_wdt_trial_pre_handoff, CLOCK_BOOTTIME,
++		      HRTIMER_MODE_ABS);
+ 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+ 	if (!res)
+ 		return -ENOMEM;
+@@ -315,6 +518,40 @@
+ 		wdt->early_boot_dump = true;
+ 	}
+ 
++	if (of_property_present(np,
++				"qcom,trial-unconfirmed-ping-window-sec")) {
++		ret = of_property_read_u32(np,
++					   "qcom,trial-unconfirmed-ping-window-sec",
++					   &trial_ping_window);
++		if (ret)
++			return dev_err_probe(dev, ret,
++				"invalid trial ping window\n");
++		if (!early_boot_watchdog || !wdt->early_boot_dump ||
++		    !trial_ping_window ||
++		    wdt->wdd.timeout <= wdt->wdd.pretimeout +
++					QCOM_WDT_TRIAL_REFRESH_MARGIN) {
++			dev_err(dev, "invalid trial deadline prerequisites\n");
++			return -EINVAL;
++		}
++		wdt->trial_policy = true;
++		wdt->trial_ping_window = trial_ping_window;
++	}
++	if (of_property_read_u32(np,
++				 "qcom,trial-pre-handoff-deadline-sec",
++				 &trial_pre_handoff_deadline)) {
++		if (wdt->trial_policy) {
++			dev_err(dev, "missing trial pre-handoff deadline\n");
++			return -EINVAL;
++		}
++	} else {
++		if (!wdt->trial_policy ||
++		    trial_pre_handoff_deadline < 2 * wdt->wdd.timeout) {
++			dev_err(dev, "invalid trial pre-handoff deadline\n");
++			return -EINVAL;
++		}
++		wdt->trial_pre_handoff_deadline = trial_pre_handoff_deadline;
++	}
++
+ 	/*
+ 	 * If WDT is already running, call WDT start which
+ 	 * will stop the WDT, set timeouts as bootloader
+@@ -326,7 +563,11 @@
+ 	 * WATCHDOG_OPEN_TIMEOUT=0 the core would otherwise ping forever.
+ 	 */
+ 	if (early_boot_watchdog) {
+-		ret = qcom_wdt_start(&wdt->wdd);
++		wdt->trial_pre_handoff_expires =
++			ktime_add_ns(ktime_get_boottime(),
++				     (u64)wdt->trial_pre_handoff_deadline *
++					     NSEC_PER_SEC);
++		ret = qcom_wdt_hw_start(&wdt->wdd);
+ 		if (ret)
+ 			return ret;
+ 	} else if (qcom_wdt_is_running(&wdt->wdd)) {
+@@ -337,7 +578,7 @@
+ 	ret = devm_watchdog_register_device(dev, &wdt->wdd);
+ 	if (ret) {
+ 		if (early_boot_watchdog) {
+-			qcom_wdt_stop(&wdt->wdd);
++			qcom_wdt_hw_stop(&wdt->wdd);
+ 		}
+ 		return ret;
+ 	}
+@@ -346,6 +587,23 @@
+ 		watchdog_set_nowayout(&wdt->wdd, true);
+ 
+ 	platform_set_drvdata(pdev, wdt);
++	if (wdt->trial_policy) {
++		ktime_t first_refresh;
++		u32 refresh_sec;
++
++		ret = devm_device_add_group(dev, &qcom_wdt_trial_group);
++		if (ret) {
++			qcom_wdt_hw_stop(&wdt->wdd);
++			return ret;
++		}
++		refresh_sec = wdt->wdd.timeout - wdt->wdd.pretimeout -
++			QCOM_WDT_TRIAL_REFRESH_MARGIN;
++		first_refresh = ktime_add_ns(ktime_get_boottime(),
++					     (u64)refresh_sec * NSEC_PER_SEC);
++		hrtimer_start(&wdt->trial_pre_handoff_timer, first_refresh,
++			      HRTIMER_MODE_ABS);
++	}
++
+ 	return 0;
+ }
+ 
+--- a/Documentation/devicetree/bindings/watchdog/qcom-wdt.yaml
++++ b/Documentation/devicetree/bindings/watchdog/qcom-wdt.yaml
+@@ -96,6 +96,25 @@
+       bark IRQ. The watchdog bite remains armed as the final reset if the
+       asynchronous persistent write stalls.
+ 
++  qcom,trial-unconfirmed-ping-window-sec:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description:
++      Trial-image-only keepalive window, started by an explicit late-boot
++      sysfs handoff. Before handoff, userspace keepalives cannot postpone the
++      probe-time watchdog deadline. After this many seconds from handoff,
++      further keepalives are ignored so the unconfirmed image must bark and
++      reset. Requires qcom,early-boot-watchdog and
++      qcom,early-boot-dump-pretimeout-sec.
++
++  qcom,trial-pre-handoff-deadline-sec:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description:
++      Absolute boot-time deadline for a trial image to reach its explicit
++      handoff. The driver uses bounded hrtimer refreshes because KPSS hardware
++      cannot represent this duration in one countdown. Refreshes stop at this
++      deadline, while any kernel stall still causes a bite within one hardware
++      timeout. Requires qcom,trial-unconfirmed-ping-window-sec.
++
+   interrupts:
+     minItems: 1
+     maxItems: 5

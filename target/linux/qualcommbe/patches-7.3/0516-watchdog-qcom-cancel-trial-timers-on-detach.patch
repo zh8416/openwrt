@@ -1,0 +1,46 @@
+From: Timofey Maykov <itnitro@gmail.com>
+Subject: [PATCH] watchdog: qcom-wdt: cancel trial timers on detach
+
+The trial timers embed their callbacks in devm-allocated driver state and
+access devm-mapped MMIO.  Register synchronous cleanup after watchdog
+registration and before the sysfs group or first timer start.
+
+Reverse devres release order therefore removes sysfs first, cancels both
+timers second, unregisters the watchdog third, and only later releases MMIO
+and driver state.  The action never holds config_lock while waiting for a
+running callback.
+
+Signed-off-by: Timofey Maykov <itnitro@gmail.com>
+---
+--- a/drivers/watchdog/qcom-wdt.c
++++ b/drivers/watchdog/qcom-wdt.c
+@@ -356,6 +356,14 @@
+ 	return HRTIMER_NORESTART;
+ }
+ 
++static void qcom_wdt_trial_cancel_timers(void *data)
++{
++	struct qcom_wdt *wdt = data;
++
++	hrtimer_cancel(&wdt->trial_cutoff_timer);
++	hrtimer_cancel(&wdt->trial_pre_handoff_timer);
++}
++
+ static ssize_t trial_handoff_show(struct device *dev,
+ 				  struct device_attribute *attr, char *buf)
+ {
+@@ -690,6 +698,14 @@
+ 
+ 	if (early_boot_watchdog)
+ 		watchdog_set_nowayout(&wdt->wdd, true);
++	if (wdt->trial_policy) {
++		ret = devm_add_action_or_reset(dev, qcom_wdt_trial_cancel_timers,
++					       wdt);
++		if (ret) {
++			qcom_wdt_hw_stop(&wdt->wdd);
++			return ret;
++		}
++	}
+ 
+ 	platform_set_drvdata(pdev, wdt);
+ 	if (wdt->trial_policy) {

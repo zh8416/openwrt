@@ -1,0 +1,29 @@
+From: Timofey Maykov <itnitro@gmail.com>
+Subject: [PATCH] dt-bindings: watchdog: describe trial bark dump
+
+Describe the explicit trial-only opt-in which sets a bark-to-bite interval
+and requests an OOPS-class kmsg dump from the QCOM watchdog bark interrupt.
+The watchdog bite remains the final recovery path.
+
+Signed-off-by: Timofey Maykov <itnitro@gmail.com>
+---
+--- a/Documentation/devicetree/bindings/watchdog/qcom-wdt.yaml
++++ b/Documentation/devicetree/bindings/watchdog/qcom-wdt.yaml
+@@ -88,6 +88,17 @@ properties:
+       which must reset if boot stalls before userspace can take control of
+       the watchdog.
+ 
++  qcom,early-boot-dump-pretimeout-sec:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    minimum: 1
++    description:
++      For an early-boot watchdog trial, set the bark-to-bite interval and
++      request an OOPS-class kmsg dump from the bark interrupt so a built-in
++      dumper can persist early printk data. The driver rejects this property
++      without qcom,early-boot-watchdog, hardware pretimeout support, and a
++      bark IRQ. The watchdog bite remains armed as the final reset if the
++      asynchronous persistent write stalls.
++
+   interrupts:
+     minItems: 1
+     maxItems: 5

@@ -81,7 +81,7 @@ define Device/xiaomi_be7000
 	# Align with known-good BeamWRT 1.6.8 UBI layout:
 	#   kernel(0) / rootfs(1) / rootfs_data(2), root on ubiblock0_1.
 	# No debuglog volume, so rootfs is vol1.
-	DEVICE_FIT_BOOTARGS := ubi.block=0,rootfs root=/dev/ubiblock0_1 clk_ignore_unused loglevel=8
+	DEVICE_FIT_BOOTARGS := ubi.mtd=rootfs ubi.block=0,rootfs root=/dev/ubiblock0_1 clk_ignore_unused loglevel=8
 	BLOCKSIZE := 128k
 	PAGESIZE := 2048
 	SOC := ipq9574

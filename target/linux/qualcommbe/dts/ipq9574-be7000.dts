@@ -40,7 +40,7 @@
 		 * Create a UBI block device for the stock root volume name and
 		 * make the later root= override win.
 		 */
-		bootargs-append = " ubi.block=0,ubi_rootfs ubi.block=0,rootfs root=/dev/ubiblock0_1 clk_ignore_unused loglevel=8";
+		bootargs-append = " ubi.mtd=rootfs ubi.block=0,ubi_rootfs ubi.block=0,rootfs root=/dev/ubiblock0_1 clk_ignore_unused loglevel=8";
 	};
 
 	regulator_fixed_1p8: s1800 {

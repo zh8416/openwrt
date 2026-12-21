@@ -1,0 +1,41 @@
+From: Timofey Maykov <itnitro@gmail.com>
+Subject: [PATCH] watchdog: qcom-wdt: fail closed on late trial callbacks
+
+Keep stop harmless but visible after terminal expiry, and avoid programming
+an invalid bark interval if a delayed pre-handoff callback reaches the
+pretimeout-sized final portion of the deadline.  In that case latch expiry
+and arm the same terminal 10/8 sequence immediately.
+
+Signed-off-by: Timofey Maykov <itnitro@gmail.com>
+---
+--- a/drivers/watchdog/qcom-wdt.c
++++ b/drivers/watchdog/qcom-wdt.c
+@@ -198,9 +198,14 @@
+ {
+ 	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
+ 	unsigned long flags;
++	bool expired;
+ 
+-	if (wdt->trial_policy)
+-		return 0;
++	if (wdt->trial_policy) {
++		spin_lock_irqsave(&wdt->config_lock, flags);
++		expired = wdt->trial_expired;
++		spin_unlock_irqrestore(&wdt->config_lock, flags);
++		return expired ? -ETIME : 0;
++	}
+ 	spin_lock_irqsave(&wdt->config_lock, flags);
+ 	writel(0, wdt_addr(wdt, WDT_EN));
+ 	spin_unlock_irqrestore(&wdt->config_lock, flags);
+@@ -295,6 +300,11 @@
+ 		goto stop;
+ 	}
+ 	remaining = DIV_ROUND_UP_ULL(remaining_ms, MSEC_PER_SEC);
++	if (remaining <= wdt->wdd.pretimeout) {
++		qcom_wdt_trial_expire_locked(wdt);
++		expired = true;
++		goto stop;
++	}
+ 	if (remaining <= wdt->wdd.timeout) {
+ 		qcom_wdt_hw_program_locked(wdt,
+ 					   min(wdt->wdd.max_timeout,

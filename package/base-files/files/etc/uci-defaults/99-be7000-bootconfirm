@@ -1,0 +1,6 @@
+#!/bin/sh
+
+if [ -x /etc/init.d/be7000-bootconfirm ]; then
+	/etc/init.d/be7000-bootconfirm enable
+fi
+exit 0
