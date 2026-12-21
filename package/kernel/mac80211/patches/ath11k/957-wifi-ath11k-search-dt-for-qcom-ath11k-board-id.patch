@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Robert Marko <robimarko@gmail.com>
+Date: Tue, 21 Jun 2022 09:53:54 +0200
+Subject: [PATCH] wifi: ath11k: search DT for qcom,ath11k-board-id
+
+Some boards (e.g. Xiaomi BE7000 IPQ9574) do not have the qmi-board-id
+properly fused, so QMI simply returns the default 0xFF and the BDF/board
+lookup in board-2.bin (which carries qmi-board-id=32 for this board) never
+matches. Allow overriding the board id from the device tree via the
+qcom,ath11k-board-id property, mirroring the upstream mechanism.
+
+Signed-off-by: Robert Marko <robimarko@gmail.com>
+---
+ drivers/net/wireless/ath/ath11k/qmi.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+--- a/drivers/net/wireless/ath/ath11k/qmi.c
++++ b/drivers/net/wireless/ath/ath11k/qmi.c
+@@ -2215,6 +2215,7 @@
+ 
+ static int ath11k_qmi_request_target_cap(struct ath11k_base *ab)
+ {
++	struct device *dev = ab->dev;
+ 	struct qmi_wlanfw_cap_req_msg_v01 req;
+ 	struct qmi_wlanfw_cap_resp_msg_v01 resp;
+ 	struct qmi_txn txn;
+@@ -2222,6 +2223,7 @@
+ 	int r;
+ 	char *fw_build_id;
+ 	int fw_build_id_mask_len;
++	unsigned int board_id;
+ 
+ 	memset(&req, 0, sizeof(req));
+ 	memset(&resp, 0, sizeof(resp));
+@@ -2262,7 +2264,9 @@
+ 		ab->qmi.target.chip_family = resp.chip_info.chip_family;
+ 	}
+ 
+-	if (resp.board_info_valid)
++	if (!of_property_read_u32(dev->of_node, "qcom,ath11k-board-id", &board_id))
++		ab->qmi.target.board_id = board_id;
++	else if (resp.board_info_valid)
+ 		ab->qmi.target.board_id = resp.board_info.board_id;
+ 	else
+ 		ab->qmi.target.board_id = 0xFF;
