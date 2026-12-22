@@ -1,4 +1,0 @@
-#!/bin/sh
-# One-shot: run diagnostics 8s after first boot so UBI devices are ready.
-(sleep 8; /etc/init.d/zz-debuglog start) >/dev/null 2>&1 &
-exit 0
