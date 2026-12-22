@@ -260,6 +260,10 @@ ifneq ($(CONFIG_USE_APK),)
 	mkdir -p $(1)/etc/apk/repositories.d
 	$(call FeedSourcesAppendAPK,$(1)/etc/apk/repositories.d/distfeeds.list)
 	$(VERSION_SED_SCRIPT) $(1)/etc/apk/repositories.d/distfeeds.list
+	# BE7000 is aarch64_cortex-a73 / qualcommbe, which has no official OpenWrt
+	# snapshot feed. Comment out all generated URLs until the local a73 feed
+	# site is available; custom repos go to /etc/apk/repositories.d/customfeeds.list
+	sed -i '/^https\?:\/\//s/^/# /' $(1)/etc/apk/repositories.d/distfeeds.list
 
 	rm -f $(1)/etc/uci-defaults/13_fix-group-user
 	rm -f $(1)/sbin/pkg_check
