@@ -91,6 +91,5 @@ define Device/xiaomi_be7000
 	KERNEL_SIZE := 6400k
 	IMAGE_SIZE := 32116k
 	DEVICE_PACKAGES := kmod-ath11k-ahb ath11k-firmware-ipq9574 kmod-ath12k ath12k-firmware-qcn9274 ipq-wifi-xiaomi_be7000
-	IMAGE/sysupgrade.bin := append-kernel | pad-to 64k | append-rootfs | pad-rootfs | check-size | append-metadata
 endef
 TARGET_DEVICES += xiaomi_be7000
