@@ -104,6 +104,10 @@ define KernelPackage/fs-smbfs-common
 	CONFIG_SMBFS
   FILES:= \
 	$(LINUX_DIR)/fs/smb/common/cifs_md4.ko
+  ifeq ($(KERNEL_PATCHVER),7.3)
+    # Linux 7.3 split smb_compress out of cifs into fs/smb/common
+    FILES+=$(LINUX_DIR)/fs/smb/common/smb_compress.ko
+  endif
 endef
 
 define KernelPackage/fs-smbfs-common/description

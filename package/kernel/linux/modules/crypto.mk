@@ -82,8 +82,13 @@ define KernelPackage/crypto-blake2b
   TITLE:=Support for BLAKE2b cryptographic hash function (RFC 7693)
   DEPENDS:=+kmod-crypto-hash
   KCONFIG:=CONFIG_CRYPTO_BLAKE2B
-  FILES:=$(LINUX_DIR)/crypto/blake2b_generic.ko
-  AUTOLOAD:=$(call AutoLoad,09,blake2b_generic)
+  ifeq ($(KERNEL_PATCHVER),7.3)
+    FILES:=$(LINUX_DIR)/crypto/blake2b.ko $(LINUX_DIR)/lib/crypto/libblake2b.ko
+    AUTOLOAD:=$(call AutoLoad,09,blake2b libblake2b)
+  else
+    FILES:=$(LINUX_DIR)/crypto/blake2b_generic.ko
+    AUTOLOAD:=$(call AutoLoad,09,blake2b_generic)
+  endif
   $(call AddDepends/crypto)
 endef
 
@@ -671,7 +676,13 @@ define KernelPackage/crypto-manager
 	CONFIG_CRYPTO_MANAGER \
 	CONFIG_CRYPTO_MANAGER2
   FILES:=$(LINUX_DIR)/crypto/cryptomgr.ko
-  AUTOLOAD:=$(call AutoLoad,09,cryptomgr,1)
+  ifeq ($(KERNEL_PATCHVER),7.3)
+    # Linux 7.3 splits ARC4 library into libarc4.ko used by cifs, ppp_mppe and mac80211
+    FILES+=$(LINUX_DIR)/lib/crypto/libarc4.ko
+    AUTOLOAD:=$(call AutoLoad,09,cryptomgr libarc4,1)
+  else
+    AUTOLOAD:=$(call AutoLoad,09,cryptomgr,1)
+  endif
   $(call AddDepends/crypto)
 endef
 
@@ -708,8 +719,11 @@ define KernelPackage/crypto-michael-mic
   TITLE:=Michael MIC keyed digest CryptoAPI module
   DEPENDS:=+kmod-crypto-hash
   KCONFIG:=CONFIG_CRYPTO_MICHAEL_MIC
-  # Linux 7.3 removed standalone Michael MIC; folded into mac80211 (builtin)
-  ifneq ($(KERNEL_PATCHVER),7.3)
+  ifeq ($(KERNEL_PATCHVER),7.3)
+    # Linux 7.3 removed the standalone michael_mic CryptoAPI module
+    FILES:=
+    AUTOLOAD:=
+  else
     FILES:=$(LINUX_DIR)/crypto/michael_mic.ko
     AUTOLOAD:=$(call AutoLoad,09,michael_mic)
   endif
@@ -831,22 +845,17 @@ endef
 $(eval $(call KernelPackage,crypto-sha1))
 
 
-# Linux 7.3 renamed crypto/sha3_generic.ko to crypto/sha3.ko
-ifeq ($(KERNEL_PATCHVER),7.3)
-  crypto_sha3_mod := sha3
-else
-  crypto_sha3_mod := sha3_generic
-endif
-
 define KernelPackage/crypto-sha3
   TITLE:=SHA3 digest CryptoAPI module
   DEPENDS:=+kmod-crypto-hash
   KCONFIG:= CONFIG_CRYPTO_SHA3
-  FILES:=$(LINUX_DIR)/crypto/$(crypto_sha3_mod).ko
   ifeq ($(KERNEL_PATCHVER),7.3)
-    FILES+=$(LINUX_DIR)/lib/crypto/libsha3.ko
+    FILES:=$(LINUX_DIR)/crypto/sha3.ko $(LINUX_DIR)/lib/crypto/libsha3.ko
+    AUTOLOAD:=$(call AutoLoad,09,sha3 libsha3)
+  else
+    FILES:=$(LINUX_DIR)/crypto/sha3_generic.ko
+    AUTOLOAD:=$(call AutoLoad,09,sha3_generic)
   endif
-  AUTOLOAD:=$(call AutoLoad,09,$(crypto_sha3_mod))
   $(call AddDepends/crypto)
 endef
 
