@@ -10,6 +10,7 @@ on:
       - 'target/linux/generic/**'
       - 'toolchain/**'
   push:
+    branches-ignore: [main-7.3.11]
     paths:
       - '.github/workflows/packages.yml'
       - 'config/**'

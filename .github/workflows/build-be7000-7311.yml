@@ -29,8 +29,9 @@ jobs:
           ref: main-7.3.11
           fetch-depth: 1
 
-      - name: Cache downloads
-        uses: actions/cache@v4
+      - name: Restore downloads cache
+        id: dl-cache
+        uses: actions/cache/restore@v4
         with:
           path: dl
           key: ${{ env.CACHE_KEY }}-dl
@@ -99,14 +100,34 @@ jobs:
           grep -qx '# CONFIG_ALL_KMODS is not set' .config
           grep -qx '# CONFIG_ALL is not set' .config
 
+      - name: Preload slow sources
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          gh release download dl-preload-7311 --repo zh8416/openwrt --dir dl --pattern '*.tar.zst' --clobber
+          # GitHub sanitizes '~' to '.' in release asset names; restore OpenWrt dl filenames
+          for f in dl/ath11k-firmware-2024.10.14.*.tar.zst; do
+            [ -f "$f" ] && mv -f "$f" dl/ath11k-firmware-2024.10.14~15f05012.tar.zst
+          done
+          for f in dl/ath11k-legacy-firmware-2024-03-14.*.tar.zst dl/ath11k-legacy-firmware-2024.03.14.*.tar.zst; do
+            [ -f "$f" ] && mv -f "$f" dl/ath11k-legacy-firmware-2024-03-14~795809c7.tar.zst
+          done
+          ls -lh dl/*ath11k*
+
       - name: Download sources
-        run: make download -j$(nproc)
+        run: |
+          make download -j$(nproc) || make download -j1 V=s
+
+      - name: Save downloads cache
+        if: always() && steps.dl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ env.CACHE_KEY }}-dl
+          path: dl
 
       - name: Compile firmware
         run: |
           set -o pipefail
-          # Pre-build linux-atm alone to avoid parallel dependency race
-          make -j$(nproc) package/network/utils/linux-atm/compile
           make -j$(nproc) || make -j1 V=s
           ccache -s
 
