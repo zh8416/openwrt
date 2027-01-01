@@ -10,7 +10,9 @@ on:
       - 'target/linux/generic/**'
       - 'toolchain/**'
   push:
-    branches-ignore: [main-7.3.11]
+    branches-ignore:
+      - main-7.3.11
+      - master
     paths:
       - '.github/workflows/packages.yml'
       - 'config/**'
@@ -18,8 +20,6 @@ on:
       - 'package/**'
       - 'target/linux/generic/**'
       - 'toolchain/**'
-    branches-ignore:
-      - master
   workflow_dispatch:
 
 permissions:

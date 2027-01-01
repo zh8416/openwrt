@@ -86,6 +86,12 @@ jobs:
           ccache -M ${CCACHE_MAXSIZE}
           ccache -s
 
+      - name: Update and install feeds
+        run: |
+          set -euo pipefail
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
       - name: Prepare config for BE7000
         run: |
           set -euo pipefail
