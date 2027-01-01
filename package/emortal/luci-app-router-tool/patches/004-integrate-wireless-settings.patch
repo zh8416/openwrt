@@ -48,13 +48,13 @@ Signed-off-by: ViKing <viking.yfy@qq.com>
  	});
  
 -	if (radioDev.isUp())
--		L.itemlist(node.lastElementChild, [
+-		ui.itemlist(node.lastElementChild, [
 -			_('Channel'), `${channel || '?'} (${frequency || '?'} ${_('GHz')})`,
 -			_('Bitrate'), `${bitrate || '?'} ${_('Mbit/s')}`
 -		], ' | ');
 -	else
 -		node.lastElementChild.appendChild(E('em', _('Device is not active')));
-+	L.itemlist(node.lastElementChild, [
++	ui.itemlist(node.lastElementChild, [
 +		_('Channel'), up ? `${channel || '?'} (${frequency || '?'} ${_('GHz')})` : '—',
 +		_('Bitrate'), up ? `${bitrate || '?'} ${_('Mbit/s')}` : null
 +	], up ? ' | ' : '');
@@ -84,7 +84,7 @@ Signed-off-by: ViKing <viking.yfy@qq.com>
 -	else if (!is_assoc)
 -		status_text = E('em', disabled ? _('Wireless is disabled') : _('Wireless is not associated'));
 -
--	return L.itemlist(E('div'), [
+-	return ui.itemlist(E('div'), [
 -		is_mesh ? _('Mesh ID') : _('SSID'), (is_mesh ? radioNet.getMeshID() : radioNet.getSSID()) ?? '?',
 -		_('Mode'),       mode,
 -		_('BSSID'),      (!changecount && is_assoc) ? bssid : null,
@@ -92,12 +92,12 @@ Signed-off-by: ViKing <viking.yfy@qq.com>
 -		'',            status_text
 -	], [ ' | ', E('br') ]);
 +	const name = is_mesh ? radioNet.getMeshID() : radioNet.getSSID();
-+	const node = L.itemlist(E('div'), [
++	const node = ui.itemlist(E('div'), [
 +		is_mesh ? _('Mesh ID') : _('SSID'), name ?? '?',
 +		_('Mode'), mode
 +	], ' | ');
 +	if (!pending && associated) {
-+		node.appendChild(L.itemlist(E('div'), [
++		node.appendChild(ui.itemlist(E('div'), [
 +			_('BSSID'), bssid,
 +			_('Encryption'), radioNet.getActiveEncryption() ?? _('None')
 +		], ' | '));
